@@ -288,6 +288,9 @@ public class GoRecovery {
 		byte[] want = Arrays.copyOf(BUILDINFO_MAGIC, 16);
 		want[14] = (byte) m.ptr;
 		want[15] = (byte) (inline ? 2 : 0);
+		if (buildinfoVersion != null && inline && !fits(buildinfoVersion)) {
+			return rewriteVersion(want);
+		}
 		if (buildinfoVersion != null) {
 			// intact (or already repaired in memory): header + version string as they are now,
 			// so that a file export carries them over
@@ -332,6 +335,52 @@ public class GoRecovery {
 			}
 		}
 		return new Patch(buildinfo, blob, "buildinfo rebuilt (version " + version + ")");
+	}
+
+	/**
+	 * buildinfo names a release the moduledata layout rules out (a planted decoy): put the
+	 * recovered version in its place and keep the module info string that follows. Only
+	 * written when the new record fits the old one, or the bytes it grows into are zero.
+	 */
+	private Patch rewriteVersion(byte[] want) throws MemoryAccessException {
+		byte[] s = m.bytes(buildinfo + 32, 64);
+		Varint ov = uvarint(s, 0);
+		int afterVer = 32 + ov.size() + (int) ov.value();
+		Varint mi = uvarint(m.bytes(buildinfo + afterVer, 10), 0);
+		if (ov.size() == 0 || mi.size() == 0 || mi.value() < 0 || mi.value() > 1 << 20) {
+			return null;
+		}
+		byte[] modinfo = m.bytes(buildinfo + afterVer, mi.size() + (int) mi.value());
+		byte[] v = version.getBytes(StandardCharsets.ISO_8859_1);
+		byte[] vlen = varintBytes(v.length);
+		int oldLen = afterVer + modinfo.length;
+		int newLen = 32 + vlen.length + v.length + modinfo.length;
+		if (newLen > oldLen) {
+			for (byte b : m.bytes(buildinfo + oldLen, newLen - oldLen)) {
+				if (b != 0) {
+					return null;
+				}
+			}
+		}
+		byte[] blob = new byte[Math.max(oldLen, newLen)];
+		System.arraycopy(want, 0, blob, 0, 16);
+		System.arraycopy(vlen, 0, blob, 32, vlen.length);
+		System.arraycopy(v, 0, blob, 32 + vlen.length, v.length);
+		System.arraycopy(modinfo, 0, blob, 32 + vlen.length + v.length, modinfo.length);
+		return new Patch(buildinfo, blob,
+			"buildinfo version " + buildinfoVersion + " contradicts the moduledata layout, " +
+				"replaced with " + version);
+	}
+
+	private static byte[] varintBytes(long x) {
+		java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+		do {
+			int c = (int) (x & 0x7F);
+			x >>>= 7;
+			o.write(c | (x != 0 ? 0x80 : 0));
+		}
+		while (x != 0);
+		return o.toByteArray();
 	}
 
 	// ---------------------------------------------------------------------------------- plan

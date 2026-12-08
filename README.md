@@ -42,7 +42,9 @@ This extension finds the metadata through those tables.
    covers header and padding bytes.
 5. **Fixing the rest:** the moduledata.pcHeader pointer, the buildinfo header (just the magic if
    the version string survived, otherwise a minimal record with the recovered version, and only
-   when the area clearly is a wiped buildinfo record), and renamed ELF section blocks.
+   when the area clearly is a wiped buildinfo record), and renamed ELF section blocks. A
+   buildinfo version that the moduledata layout rules out (a planted decoy) is ignored, and
+   replaced in buildinfo with the recovered one so Ghidra's Go analyzers don't pick it up.
 
 ## Contents
 
@@ -77,7 +79,21 @@ CLI without Ghidra:
 python tools/gotamper.py scan sample.exe
 python tools/gotamper.py repair sample.exe sample.fixed.exe
 python tools/gotamper.py funcs sample.exe names.txt
+python tools/gotamper.py tamper sample.exe sample.tampered.exe --profile decoy
 ```
+
+Tamper profiles (`--profile`, for building test sets):
+
+| Profile | What it does |
+|---|---|
+| `zero` (default) | zeroes the pcHeader, moduledata.pcHeader, buildinfo header and build ID magic; renames ELF Go sections |
+| `hard` (`--hard`) | `zero`, plus the inline buildinfo version and every `go1.x` string |
+| `random` | fills the pcHeader, moduledata.pcHeader, buildinfo header and build ID with random bytes |
+| `magic` | replaces only the 4-byte pclntab magic with a random value (garble-style) |
+| `ptr` | zeroes only moduledata.pcHeader |
+| `header` | zeroes only the pcHeader |
+| `poison` | keeps a valid magic but corrupts nfunc, nfiles and the five table offsets |
+| `decoy` | `hard`, then plants a valid buildinfo naming a release from another layout family |
 
 ## Build / install
 
@@ -121,6 +137,13 @@ Benchmark results (% of pclntab functions named; tampered copies made with `gota
 | Go 1.27 hello (PE 386) | 0 (12.2 has no 1.27 support) | 0 | 99.0 |
 | Go 1.27 hello (ELF amd64) | 0 (12.2 has no 1.27 support) | 0 | 99.0 |
 | Go 1.25 age (PE amd64, keeps COFF symbols) | 97.8 | 97.7 | 97.8 |
+
+* `python test/profile_test.py [bin ...]` runs every tamper profile through recovery and repair
+  (192/192 over the hello builds and six release binaries).
+* `test/profile_bench.ps1` does the same in headless Ghidra. On Go 1.22 (PE amd64) and Go 1.27
+  (ELF amd64) hello builds the extension named 99.0-99.9% of functions for every profile. Plain
+  Ghidra 12.2 named none; on the 1.22 build it aborted with a `StackOverflowError` in
+  `GoTypeManager` for `magic`, `ptr`, `header`, `poison` and `decoy`.
 
 ## Limits
 

@@ -8,10 +8,13 @@ Ghidra extension; also usable on its own.
   gotamper.py scan    <bin>              show the recovered moduledata + header diff
   gotamper.py funcs   <bin> [out.txt]    dump "addr<TAB>name" for every pclntab function
   gotamper.py repair  <bin> <out>        write a copy with pcHeader/moduledata/buildinfo fixed
-  gotamper.py tamper  <bin> <out> [--hard]   simulate a protector (test corpus generator)
+  gotamper.py tamper  <bin> <out> [--hard | --profile P]   simulate a protector (test generator)
+      P = zero (default) | hard | random | magic | ptr | header | poison | decoy
 
 Supports Go 1.16 .. 1.27, 32/64-bit, little endian.
 """
+import hashlib
+import random
 import re
 import struct
 import sys
@@ -446,6 +449,29 @@ def _varint_bytes(x):
             return bytes(out)
 
 
+def _fits(v, m):
+    mt = re.match(r"go1\.(\d+)", v)
+    lo, hi = m.family[1]
+    return bool(mt) and lo <= int(mt.group(1)) <= hi
+
+
+def _rewrite_version(img, m):
+    """Replace a decoy buildinfo version, keeping the module info string that follows it."""
+    ovl, oo = _uvarint(img.read(m.bi + 32, 10))
+    after = 32 + oo + ovl
+    mil, mo = _uvarint(img.read(m.bi + after, 10))
+    if mil > 1 << 20:
+        return False
+    modinfo = img.read(m.bi + after, mo + mil)
+    v = m.version.encode()
+    rec = BUILDINFO_MAGIC + bytes([img.ptr, 2]) + bytes(16) + _varint_bytes(len(v)) + v + modinfo
+    old_len = after + len(modinfo)
+    if len(rec) > old_len and any(img.read(m.bi + old_len, len(rec) - old_len)):
+        return False
+    img.write(m.bi, rec + bytes(max(0, old_len - len(rec))))
+    return True
+
+
 def analyze(img):
     mods = find_modules(img)
     if not mods:
@@ -453,7 +479,9 @@ def analyze(img):
     m = mods[0]
     names = {n for _, n in functions(img, m)}
     bi = buildinfo_loc(img, m)
-    ver = (read_buildinfo_version(img, bi) if bi else None) or version_from_strings(img, m)
+    biv = read_buildinfo_version(img, bi) if bi else None
+    m.bi_bogus = biv is not None and not _fits(biv, m)  # planted version the layout rules out
+    ver = (None if m.bi_bogus else biv) or version_from_strings(img, m)
     src = "buildinfo/strings"
     if ver is None:
         ver = "go1.%d" % version_from_markers(names, m)
@@ -481,7 +509,8 @@ def cmd_scan(path):
             print("    have", cur.hex())
             print("    want", exp.hex())
         bv = read_buildinfo_version(img, m.bi) if m.bi else None
-        print("  buildinfo @ %s: %s" % (hex(m.bi) if m.bi else None, bv or "MISSING/TAMPERED"))
+        print("  buildinfo @ %s: %s%s" % (hex(m.bi) if m.bi else None, bv or "MISSING/TAMPERED",
+                                          "  (DECOY: layout rules it out)" if m.bi_bogus else ""))
 
 
 def cmd_funcs(path, out=None):
@@ -506,7 +535,14 @@ def repair(img):
         if m.words[0] != m.pcheader:
             img.write(m.addr, struct.pack("<Q" if sz == 8 else "<I", m.pcheader))
             log.append("moduledata.pcHeader @ %#x -> %#x" % (m.addr, m.pcheader))
-        if m.bi and read_buildinfo_version(img, m.bi) is None:
+        if m.bi and m.bi_bogus:
+            bad = read_buildinfo_version(img, m.bi)
+            if _rewrite_version(img, m):
+                log.append("buildinfo version %s contradicts the layout, replaced with %s" % (
+                    bad, m.version))
+            else:
+                log.append("buildinfo version %s contradicts the layout (left alone)" % bad)
+        elif m.bi and read_buildinfo_version(img, m.bi) is None:
             hdr = img.read(m.bi, 32)
             n, o = _uvarint(img.read(m.bi + 32, 10))
             try:
@@ -545,11 +581,59 @@ def cmd_repair(path, out):
     open(out, "wb").write(img.data)
 
 
-def cmd_tamper(path, out, hard=False):
-    """Simulate a protector: wipe what Go loaders/analyzers key on, keep the runtime tables."""
+PROFILES = ("zero", "hard", "random", "magic", "ptr", "header", "poison", "decoy")
+# decoy version per layout family: a plausible release from a *different* family
+DECOY = {"1.16": "go1.21.13", "1.18": "go1.22.12", "1.20": "go1.18.10", "1.26": "go1.22.12",
+         "1.27": "go1.24.13"}
+
+
+def cmd_tamper(path, out, hard=False, profile=None):
+    """Simulate a protector: wipe what Go loaders/analyzers key on, keep the runtime tables.
+    profile: zero (default) | hard | random | magic | ptr | header | poison | decoy"""
+    profile = profile or ("hard" if hard else "zero")
+    if profile not in PROFILES:
+        raise SystemExit("unknown profile " + profile)
     img = Image(open(path, "rb").read())
     m = analyze(img)[0]
     sz = img.ptr
+    W = "<Q" if sz == 8 else "<I"
+    rnd = random.Random(hashlib.sha256(bytes(img.data[:4096]) + profile.encode()).digest())
+    if profile == "random":
+        img.write(m.pcheader, rnd.randbytes(m.hdrsize))
+        img.write(m.addr, rnd.randbytes(sz))
+        if m.bi:
+            img.write(m.bi, rnd.randbytes(16))
+        o = img.data.find(BUILDID_MAGIC)
+        if o >= 0:
+            img.data[o:o + len(BUILDID_MAGIC)] = rnd.randbytes(len(BUILDID_MAGIC))
+        open(out, "wb").write(img.data)
+        return
+    if profile == "magic":  # garble-style: custom magic, rest of the header untouched
+        img.write(m.pcheader, struct.pack("<I", rnd.getrandbits(32) | 0x80000000))
+        open(out, "wb").write(img.data)
+        return
+    if profile == "ptr":
+        img.write(m.addr, bytes(sz))
+        open(out, "wb").write(img.data)
+        return
+    if profile == "header":
+        img.write(m.pcheader, bytes(m.hdrsize))
+        open(out, "wb").write(img.data)
+        return
+    if profile == "poison":  # magic stays valid, the counts and table offsets lie
+        cnt = 8 + 2 * sz  # magic/pads/minLC/ptrSize + nfunc + nfiles
+        img.write(m.pcheader + 8, struct.pack(W, rnd.randrange(1, m.nfunc)))
+        img.write(m.pcheader + 8 + sz, struct.pack(W, rnd.randrange(1, 5000)))
+        first = cnt + (0 if m.fam == "1.16" else sz)  # skip textStart
+        for i in range(5):
+            img.write(m.pcheader + first + i * sz, struct.pack(W, rnd.randrange(0x40, 1 << 20) & ~7))
+        open(out, "wb").write(img.data)
+        return
+    hard = profile in ("hard", "decoy")
+    # pcHeader: magic, pads, minLC, ptrSize, nfunc, nfiles, textStart, offsets
+    img.write(m.pcheader, bytes(m.hdrsize))
+    # moduledata.pcHeader pointer
+    img.write(m.addr, bytes(sz))
     # pcHeader: magic, pads, minLC, ptrSize, nfunc, nfiles, textStart, offsets
     img.write(m.pcheader, bytes(m.hdrsize))
     # moduledata.pcHeader pointer
@@ -573,6 +657,10 @@ def cmd_tamper(path, out, hard=False):
             o = img.data.find(nm + b"\0")
             if o >= 0:
                 img.data[o + 1:o + len(nm)] = b"x" * (len(nm) - 1)
+    if profile == "decoy" and m.bi:  # valid-looking buildinfo that names the wrong release
+        v = DECOY[m.fam].encode()
+        img.write(m.bi, BUILDINFO_MAGIC + bytes([sz, 2]) + bytes(16) + _varint_bytes(len(v)) + v
+                  + _varint_bytes(0))
     open(out, "wb").write(img.data)
 
 
@@ -588,6 +676,7 @@ if __name__ == "__main__":
     elif c == "repair":
         cmd_repair(a[1], a[2])
     elif c == "tamper":
-        cmd_tamper(a[1], a[2], "--hard" in a)
+        prof = a[a.index("--profile") + 1] if "--profile" in a else None
+        cmd_tamper(a[1], a[2], "--hard" in a, prof)
     else:
         raise SystemExit(__doc__)
