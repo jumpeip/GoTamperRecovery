@@ -1,0 +1,8 @@
+build/
+.gradle/
+dist/
+bin/
+test/work/
+test/bins/
+*.class
+__pycache__/

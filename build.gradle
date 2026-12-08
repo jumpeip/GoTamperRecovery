@@ -1,0 +1,37 @@
+// Builds the GoTamperRecovery Ghidra extension.
+//
+//   gradle                                  (uses the GHIDRA_INSTALL_DIR env var)
+//   gradle -PGHIDRA_INSTALL_DIR=<path to ghidra_12.2_PUBLIC>
+//
+// Output: dist/ghidra_12.2_PUBLIC_<date>_GoTamperRecovery.zip
+// Install: Ghidra -> File -> Install Extensions -> "+" -> pick the zip, restart Ghidra.
+
+//----------------------START "DO NOT MODIFY" SECTION------------------------------
+def ghidraInstallDir
+
+if (System.env.GHIDRA_INSTALL_DIR) {
+	ghidraInstallDir = System.env.GHIDRA_INSTALL_DIR
+}
+else if (project.hasProperty("GHIDRA_INSTALL_DIR")) {
+	ghidraInstallDir = project.getProperty("GHIDRA_INSTALL_DIR")
+}
+else {
+	ghidraInstallDir = "<path to ghidra install>"
+}
+
+task distributeExtension {
+	group = "Ghidra"
+
+	apply from: new File(ghidraInstallDir).getCanonicalPath() + "/support/buildExtension.gradle"
+	dependsOn ':buildExtension'
+}
+//----------------------END "DO NOT MODIFY" SECTION-------------------------------
+
+repositories {
+}
+
+dependencies {
+}
+
+buildExtension.exclude 'test/**'
+buildExtension.exclude '.gitignore'
