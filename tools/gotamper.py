@@ -541,7 +541,7 @@ def cmd_scan(path):
                 len(bad), m.nfunc, "garble key %#010x" % key if key is not None else "no single key"))
         bv = read_buildinfo_version(img, m.bi) if m.bi else None
         print("  buildinfo @ %s: %s%s" % (hex(m.bi) if m.bi else None, bv or "MISSING/TAMPERED",
-                                          "  (DECOY: layout rules it out)" if m.bi_bogus else ""))
+                                          "  (rejected: not a version this layout allows)" if m.bi_bogus else ""))
 
 
 def cmd_funcs(path, out=None):

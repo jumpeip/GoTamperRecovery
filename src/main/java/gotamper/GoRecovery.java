@@ -246,6 +246,19 @@ public class GoRecovery {
 		return new Varint(-1, 0);
 	}
 
+	/**
+	 * Up to n bytes at va, stopping at the end of its memory block. A buildinfo section can be
+	 * shorter than a fixed-size read (garble's ELF .go.buildinfo is 48 bytes).
+	 */
+	private byte[] upTo(long va, int n) throws MemoryAccessException {
+		MemoryBlock b = m.mem.getBlock(m.addr(va));
+		if (b == null) {
+			throw new MemoryAccessException("unmapped " + Long.toHexString(va));
+		}
+		long left = b.getEnd().getOffset() - va + 1;
+		return m.bytes(va, (int) Math.min(n, left));
+	}
+
 	/** Version from an intact buildinfo record, null if missing or tampered. */
 	String readBuildinfoVersion() {
 		try {
@@ -263,9 +276,9 @@ public class GoRecovery {
 	/** Version string stored after the 16-byte buildinfo header (whatever the magic says). */
 	private String inlineOrPointerVersion(byte[] h) throws MemoryAccessException {
 		if ((h[15] & 2) != 0 || mod.layout != GoLayout.V1_16) { // 1.18+: inline varint strings
-			byte[] s = m.bytes(buildinfo + 32, 64);
+			byte[] s = upTo(buildinfo + 32, 64);
 			Varint v = uvarint(s, 0);
-			if (v.size() == 0 || v.value() <= 0 || v.value() > 48) {
+			if (v.size() == 0 || v.value() <= 0 || v.value() > 48 || v.size() + v.value() > s.length) {
 				return null;
 			}
 			return new String(s, v.size(), (int) v.value(), StandardCharsets.ISO_8859_1);
@@ -294,7 +307,7 @@ public class GoRecovery {
 		if (buildinfoVersion != null) {
 			// intact (or already repaired in memory): header + version string as they are now,
 			// so that a file export carries them over
-			int n = inline ? 32 + uvarint(m.bytes(buildinfo + 32, 10), 0).size() +
+			int n = inline ? 32 + uvarint(upTo(buildinfo + 32, 10), 0).size() +
 				buildinfoVersion.length() : 16 + 2 * m.ptr;
 			return new Patch(buildinfo, m.bytes(buildinfo, n), "buildinfo");
 		}
@@ -343,10 +356,10 @@ public class GoRecovery {
 	 * written when the new record fits the old one, or the bytes it grows into are zero.
 	 */
 	private Patch rewriteVersion(byte[] want) throws MemoryAccessException {
-		byte[] s = m.bytes(buildinfo + 32, 64);
+		byte[] s = upTo(buildinfo + 32, 64);
 		Varint ov = uvarint(s, 0);
 		int afterVer = 32 + ov.size() + (int) ov.value();
-		Varint mi = uvarint(m.bytes(buildinfo + afterVer, 10), 0);
+		Varint mi = uvarint(upTo(buildinfo + afterVer, 10), 0);
 		if (ov.size() == 0 || mi.size() == 0 || mi.value() < 0 || mi.value() > 1 << 20) {
 			return null;
 		}
