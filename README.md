@@ -156,13 +156,46 @@ Benchmark results (% of pclntab functions named; tampered copies made with `gota
   function's `_func.entryOff` and found the key, naming 98.6-99.8%. Plain Ghidra 12.2 aborted the
   same way on `garble` (because of the magic). Encrypted `entryOff` on its own does not hurt
   Ghidra 12.2's naming: it takes addresses from ftab. The repair matters for tools that read
-  `_func`, and for the exported repaired file. Checked against garble v0.18.0's source; not yet
-  against real garble builds.
+  `_func`, and for the exported repaired file.
+
+### Real garble builds
+
+`test/garble` holds four small test programs (`httpfetch`, `cryptotool`, `workers`, `jsonstore`)
+and the scripts used to test against garble v0.18.0 with Go 1.27.4:
+
+```
+test/garble/build.sh <outdir>                 # 4 programs x 4 targets x 4 modes = 64 binaries
+python test/garble/check.py <outdir> <repdir> # scan + repair each one with tools/gotamper.py
+```
+
+The targets are windows/amd64, windows/386, linux/amd64 and linux/arm64. The modes are default,
+`-tiny`, `-literals` and `-literals -tiny`, all with `-seed=random`, so each binary has its own
+pclntab magic and `entryOff` key. Garbled binaries can trip antivirus heuristics, so build into
+a folder your antivirus excludes. `check.py` found moduledata, the version, the magic and the
+`entryOff` key in all 64, and repaired all 64.
+
+Headless Ghidra 12.2 on eight of them (% of pclntab functions named). `-tiny` deletes the names
+of many functions from the binary, so the last column counts only functions that still have one:
+
+| Sample | Plain Ghidra | With extension | Of named functions |
+|---|---|---|---|
+| httpfetch PE amd64, default | 0 | 98.1 | 98.1 |
+| httpfetch PE amd64, `-tiny` | 0 | 58.4 | 99.0 |
+| httpfetch PE amd64, `-literals` | 0 | 99.3 | 99.3 |
+| httpfetch PE amd64, `-literals -tiny` | 0 | 22.4 | 99.0 |
+| cryptotool PE 386, default | 0 | 99.0 | 99.0 |
+| workers ELF amd64, `-literals` | 0 | 99.5 | 99.5 |
+| jsonstore ELF arm64, `-tiny` | 0 | 67.3 | 99.1 |
+| jsonstore PE amd64, `-literals -tiny` | 0 | 28.9 | 98.7 |
+
+Plain Ghidra 12.2 finds 49-97% of the functions but names none: it has no Go 1.27 support, and
+it rejects the random magic. The extension still can't give back the names garble removed, or
+the obfuscated names garble writes in their place.
 
 ## Limits
 
-* Only little-endian, 32/64-bit binaries. The test corpus covers x86/x86-64; ARM is implemented
-  (`minLC` 4) but untested.
+* Only little-endian, 32/64-bit binaries. Tested on x86, x86-64 and arm64 (garble builds);
+  32-bit ARM is implemented (`minLC` 4) but untested.
 * The Go 1.16-1.19 layouts come from the runtime sources but have not been tested (no binaries
   for them in the corpus).
 * Names come from the binary's funcnametab. A protector that renames symbols there (garble)
