@@ -45,6 +45,11 @@ This extension finds the metadata through those tables.
    when the area clearly is a wiped buildinfo record), and renamed ELF section blocks. A
    buildinfo version that the moduledata layout rules out (a planted decoy) is ignored, and
    replaced in buildinfo with the recovered one so Ghidra's Go analyzers don't pick it up.
+6. **Encrypted `_func.entryOff`.** Every `_func` record repeats its function's entry offset from
+   ftab, and only the ftab copy is needed at run time. garble stores the `_func` copy as
+   `entryOff ^ (nameOff * key)` and patches `runtime.funcInfo.entry()` to decrypt it. Any
+   `_func.entryOff` that disagrees with ftab is restored from ftab, and the key is worked out
+   from the data (and reported) when one key explains every changed value.
 
 ## Contents
 
@@ -94,6 +99,8 @@ Tamper profiles (`--profile`, for building test sets):
 | `header` | zeroes only the pcHeader |
 | `poison` | keeps a valid magic but corrupts nfunc, nfiles and the five table offsets |
 | `decoy` | `hard`, then plants a valid buildinfo naming a release from another layout family |
+| `entryoff` | encrypts every `_func.entryOff` as `entryOff ^ (nameOff * key)` (garble's scheme) |
+| `garble` | `magic` + `entryoff`: what garble v0.18 does to the pclntab, minus removing names |
 
 ## Build / install
 
@@ -125,7 +132,8 @@ Name them `hello_go1.N.M_<os>_<arch>[.exe]`. The benchmark uses 1.22.12, 1.26.11
 * `test/bench.ps1` runs headless Ghidra in a throwaway profile. For each binary it compares plain
   Ghidra on the original file, plain Ghidra on the tampered copy, and the tampered copy with the
   extension. It scores the function names against the original pclntab. Add more binaries with
-  `-Extra a.exe,b.exe`. Needs `GHIDRA_INSTALL_DIR`.
+  `powershell -Command "& test\bench.ps1 -Extra a.exe,b.exe"` (with `-File` PowerShell passes the
+  list as one string). Needs `GHIDRA_INSTALL_DIR`.
 
 Benchmark results (% of pclntab functions named; tampered copies made with `gotamper.py tamper --hard`):
 
@@ -139,11 +147,17 @@ Benchmark results (% of pclntab functions named; tampered copies made with `gota
 | Go 1.25 age (PE amd64, keeps COFF symbols) | 97.8 | 97.7 | 97.8 |
 
 * `python test/profile_test.py [bin ...]` runs every tamper profile through recovery and repair
-  (192/192 over the hello builds and six release binaries).
+  (180/180 over the hello builds, 40/40 over four release binaries).
 * `test/profile_bench.ps1` does the same in headless Ghidra. On Go 1.22 (PE amd64) and Go 1.27
-  (ELF amd64) hello builds the extension named 99.0-99.9% of functions for every profile. Plain
-  Ghidra 12.2 named none; on the 1.22 build it aborted with a `StackOverflowError` in
-  `GoTypeManager` for `magic`, `ptr`, `header`, `poison` and `decoy`.
+  (ELF amd64) hello builds the extension named 99.0-99.9% of functions for every profile up to
+  `decoy`. Plain Ghidra 12.2 named none; on the 1.22 build it aborted with a `StackOverflowError`
+  in `GoTypeManager` for `magic`, `ptr`, `header`, `poison` and `decoy`.
+* `entryoff` and `garble` on Go 1.22 and 1.26 hello builds (PE amd64): the extension repaired every
+  function's `_func.entryOff` and found the key, naming 98.6-99.8%. Plain Ghidra 12.2 aborted the
+  same way on `garble` (because of the magic). Encrypted `entryOff` on its own does not hurt
+  Ghidra 12.2's naming: it takes addresses from ftab. The repair matters for tools that read
+  `_func`, and for the exported repaired file. Checked against garble v0.18.0's source; not yet
+  against real garble builds.
 
 ## Limits
 

@@ -125,15 +125,10 @@ public class GoTamperAnalyzer extends AbstractAnalyzer {
 					}
 					r.apply(fix);
 					mk.bookmarkPatches(fix, before);
-					for (GoRecovery.Patch p : fix) {
-						report.add("repaired " + p.what() + " @ " + Long.toHexString(p.va()));
-					}
+					report.addAll(r.describe(fix, "repaired"));
 				}
 				else {
-					for (GoRecovery.Patch p : fix) {
-						report.add("tampered (not repaired) " + p.what() + " @ " +
-							Long.toHexString(p.va()));
-					}
+					report.addAll(r.describe(fix, "tampered (not repaired)"));
 				}
 			}
 			if (repair) {

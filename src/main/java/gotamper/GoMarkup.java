@@ -48,11 +48,24 @@ public class GoMarkup {
 	/** Bookmarks each repaired spot with the bytes that were there before. */
 	public void bookmarkPatches(List<GoRecovery.Patch> patches, Map<Long, byte[]> before) {
 		BookmarkManager bm = program.getBookmarkManager();
+		int entryOffs = 0;
 		for (GoRecovery.Patch p : patches) {
+			if (p.what().equals(GoRecovery.ENTRYOFF)) {
+				entryOffs++;
+				continue;
+			}
 			Address a = r.m.addr(p.va());
 			byte[] old = before.get(p.va());
 			bm.setBookmark(a, BookmarkType.ANALYSIS, BOOKMARK_CATEGORY,
 				"Restored " + p.what() + (old != null ? "; original bytes " + hex(old) : ""));
+		}
+		if (entryOffs > 0) { // one bookmark for all of them, at pclntable
+			bm.setBookmark(r.m.addr(r.mod.pclntable.ptr()), BookmarkType.ANALYSIS,
+				BOOKMARK_CATEGORY, "Restored _func.entryOff of " + entryOffs +
+					" functions from ftab" + (r.entryOffKey != null
+							? String.format(" (garble key 0x%08x; stored = entry ^ nameOff*key)",
+								r.entryOffKey)
+							: ""));
 		}
 	}
 

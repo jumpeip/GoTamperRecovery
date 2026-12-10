@@ -1,6 +1,7 @@
 # Ghidra benchmark: plain Ghidra on the original, plain Ghidra on the tampered copy, and the
 # tampered copy with Go Tamper Recovery (+ GoTamperFixProgram). Scores land in test\work\bench.txt
-# usage: powershell -File test\bench.ps1 [-Extra <exe>,<exe>...]   (more Go binaries to include)
+# usage: powershell -Command "& test\bench.ps1 [-Extra a.exe,b.exe]"   (more Go binaries to include;
+#        -File does not split comma lists into arrays)
 # needs GHIDRA_INSTALL_DIR and the hello builds in test\bins (see README)
 param([string[]]$Extra = @())
 $root = Split-Path -Parent $PSScriptRoot

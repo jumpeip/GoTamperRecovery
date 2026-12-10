@@ -31,9 +31,18 @@ def check(path, profile):
         errs.append("function list differs")
     if m.minor != m0.minor:
         errs.append("version %s (%s) != %s" % (m.version, m.version_src, m0.version))
+    bad, key = g.entryoff_check(img, m)
+    if profile in ("entryoff", "garble") and m.fam != "1.16":
+        if len(bad) < m.nfunc * 0.9 or key is None:
+            errs.append("entryOff encryption not detected (%d bad, key %s)" % (len(bad), key))
+    elif bad:
+        errs.append("%d entryOff mismatches on a profile that does not touch them" % len(bad))
     g.repair(img)
     img2 = g.Image(bytes(img.data))
     m2 = g.analyze(img2)[0]
+    if g.entryoff_check(img2, m2)[0] or img2.read(m2.pclntable[0], 4096) != \
+            img0.read(m0.pclntable[0], 4096):
+        errs.append("entryOff not restored")
     exp = g.expected_header(img2, m2, m2.minor)
     if img2.read(m2.pcheader, len(exp)) != exp or m2.words[0] != m2.pcheader:
         errs.append("header/pointer not repaired")

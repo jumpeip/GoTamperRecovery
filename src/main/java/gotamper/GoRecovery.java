@@ -413,6 +413,92 @@ public class GoRecovery {
 		if (bi != null) {
 			out.add(bi);
 		}
+		out.addAll(entryOffPatches());
+		return out;
+	}
+
+	// ------------------------------------------------------------------- encrypted entryOff
+
+	/** Patch label for a restored _func.entryOff (grouped in reports and bookmarks). */
+	public static final String ENTRYOFF = "_func.entryOff";
+
+	/** Functions whose _func.entryOff disagreed with ftab (set by {@link #entryOffPatches()}). */
+	public int entryOffBad;
+	/** garble-style key, when every bad entryOff is entry ^ (nameOff * key); else null. */
+	public Long entryOffKey;
+
+	/**
+	 * Every _func record repeats its ftab entry offset, and only ftab is needed to run (the
+	 * runtime's PC lookup uses it). garble encrypts the _func copy as entryOff ^ (nameOff * key)
+	 * and patches funcInfo.entry() to decrypt it, which breaks every tool that reads _func.
+	 * Restore the plain value from ftab, and work out the key when the data fits that scheme.
+	 */
+	List<Patch> entryOffPatches() throws MemoryAccessException {
+		List<Patch> out = new ArrayList<>();
+		entryOffBad = 0;
+		entryOffKey = null;
+		if (mod.layout.isGo116()) {
+			return out; // 1.16-17 _func holds an absolute entry pointer, not an offset
+		}
+		java.nio.ByteBuffer ft = java.nio.ByteBuffer.wrap(m.bytes(mod.ftab.ptr(), mod.nfunc * 8))
+				.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		List<int[]> bad = new ArrayList<>(); // {plain, encrypted, nameOff}
+		for (int i = 0; i < mod.nfunc; i++) {
+			int plain = ft.getInt(i * 8);
+			long fn = mod.pclntable.ptr() + (ft.getInt(i * 8 + 4) & 0xFFFFFFFFL);
+			int enc = m.i32(fn);
+			if (enc == plain) {
+				continue;
+			}
+			bad.add(new int[] { plain, enc, m.i32(fn + 4) });
+			byte[] b = { (byte) plain, (byte) (plain >> 8), (byte) (plain >> 16), (byte) (plain >> 24) };
+			out.add(new Patch(fn, b, ENTRYOFF));
+		}
+		entryOffBad = bad.size();
+		for (int[] f : bad) {
+			if ((f[2] & 1) != 0) { // odd nameOff: invertible mod 2^32
+				int key = (f[0] ^ f[1]) * inverse(f[2]);
+				boolean all = true;
+				for (int[] g : bad) {
+					all &= (g[0] ^ g[2] * key) == g[1];
+				}
+				if (all) {
+					entryOffKey = key & 0xFFFFFFFFL;
+				}
+				break;
+			}
+		}
+		return out;
+	}
+
+	/** Multiplicative inverse of an odd number mod 2^32 (Newton's iteration). */
+	private static int inverse(int n) {
+		int x = n;
+		for (int i = 0; i < 5; i++) {
+			x *= 2 - n * x;
+		}
+		return x;
+	}
+
+	/** One report line per repair, with the per-function entryOff patches folded into one. */
+	public List<String> describe(List<Patch> patches, String verb) {
+		List<String> out = new ArrayList<>();
+		int n = 0;
+		for (Patch p : patches) {
+			if (p.what().equals(ENTRYOFF)) {
+				n++;
+			}
+			else {
+				out.add(verb + " " + p.what() + " @ " + Long.toHexString(p.va()));
+			}
+		}
+		if (n > 0) {
+			out.add(verb + " _func.entryOff of " + n + " functions from ftab (" +
+				(entryOffKey != null
+						? String.format("garble-style encryption, key 0x%08x", entryOffKey)
+						: "values did not match a single garble key") +
+				")");
+		}
 		return out;
 	}
 

@@ -1,5 +1,6 @@
 # Headless Ghidra over every tamper profile: plain Ghidra vs. Go Tamper Recovery (+ FixProgram).
-# usage: powershell -File test\profile_bench.ps1 [-Bins <exe>,<exe>...] [-Profiles p,q] [-NoPlain]
+# usage: powershell -Command "& test\profile_bench.ps1 [-Bins a.exe,b.exe] [-Profiles p,q] [-NoPlain]"
+#        (-File does not split comma lists into arrays)
 # Scores land in test\work\profile_bench.txt. Needs GHIDRA_INSTALL_DIR.
 param([string[]]$Bins = @(), [string[]]$Profiles = @('random', 'magic', 'ptr', 'header', 'poison', 'decoy'),
       [switch]$NoPlain)

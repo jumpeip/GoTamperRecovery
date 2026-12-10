@@ -9,7 +9,8 @@ Ghidra extension; also usable on its own.
   gotamper.py funcs   <bin> [out.txt]    dump "addr<TAB>name" for every pclntab function
   gotamper.py repair  <bin> <out>        write a copy with pcHeader/moduledata/buildinfo fixed
   gotamper.py tamper  <bin> <out> [--hard | --profile P]   simulate a protector (test generator)
-      P = zero (default) | hard | random | magic | ptr | header | poison | decoy
+      P = zero (default) | hard | random | magic | ptr | header | poison | decoy |
+          entryoff | garble (random magic + encrypted _func.entryOff)
 
 Supports Go 1.16 .. 1.27, 32/64-bit, little endian.
 """
@@ -472,6 +473,32 @@ def _rewrite_version(img, m):
     return True
 
 
+def _func_entries(img, m):
+    """(address of _func, ftab entry offset, _func.entryOff, _func.nameOff) per function."""
+    ft, pcl = m.ftab[0], m.pclntable[0]
+    raw = img.read(ft, 8 * m.nfunc)
+    for i in range(m.nfunc):
+        plain, funcoff = struct.unpack_from("<II", raw, 8 * i)
+        fn = pcl + funcoff
+        yield fn, plain, img.u32(fn), img.u32(fn + 4)
+
+
+def entryoff_check(img, m):
+    """_func.entryOff values that disagree with ftab, and the garble key if one explains them all.
+    garble stores entryOff ^ (nameOff * key) and patches funcInfo.entry() to undo it."""
+    if m.fam == "1.16":
+        return [], None
+    bad = [(fn, plain, enc, n) for fn, plain, enc, n in _func_entries(img, m) if enc != plain]
+    key = None
+    for fn, plain, enc, n in bad:
+        if n & 1:  # odd nameOff is invertible mod 2^32
+            k = ((plain ^ enc) * pow(n, -1, 1 << 32)) & 0xFFFFFFFF
+            if all((p ^ (nn * k & 0xFFFFFFFF)) == e for _, p, e, nn in bad):
+                key = k
+            break
+    return bad, key
+
+
 def analyze(img):
     mods = find_modules(img)
     if not mods:
@@ -508,6 +535,10 @@ def cmd_scan(path):
         if cur != exp:
             print("    have", cur.hex())
             print("    want", exp.hex())
+        bad, key = entryoff_check(img, m)
+        if bad:
+            print("  _func.entryOff ENCRYPTED in %d/%d functions (%s)" % (
+                len(bad), m.nfunc, "garble key %#010x" % key if key is not None else "no single key"))
         bv = read_buildinfo_version(img, m.bi) if m.bi else None
         print("  buildinfo @ %s: %s%s" % (hex(m.bi) if m.bi else None, bv or "MISSING/TAMPERED",
                                           "  (DECOY: layout rules it out)" if m.bi_bogus else ""))
@@ -563,6 +594,12 @@ def repair(img):
                     log.append("buildinfo synthesized @ %#x (%s)" % (m.bi, m.version))
                 else:
                     log.append("buildinfo @ %#x not recognizable, left alone" % m.bi)
+        bad, key = entryoff_check(img, m)
+        for fn, plain, enc, n in bad:
+            img.write(fn, struct.pack("<I", plain))
+        if bad:
+            log.append("_func.entryOff restored from ftab in %d functions (%s)" % (
+                len(bad), "garble key %#010x" % key if key is not None else "no single key"))
         if img.format == "elf":
             for va, want in ((m.bi, ".go.buildinfo"), (m.pcheader, ".gopclntab")):
                 sec = img.sec_of(va) if va else None
@@ -581,7 +618,8 @@ def cmd_repair(path, out):
     open(out, "wb").write(img.data)
 
 
-PROFILES = ("zero", "hard", "random", "magic", "ptr", "header", "poison", "decoy")
+PROFILES = ("zero", "hard", "random", "magic", "ptr", "header", "poison", "decoy", "entryoff",
+            "garble")
 # decoy version per layout family: a plausible release from a *different* family
 DECOY = {"1.16": "go1.21.13", "1.18": "go1.22.12", "1.20": "go1.18.10", "1.26": "go1.22.12",
          "1.27": "go1.24.13"}
@@ -589,7 +627,8 @@ DECOY = {"1.16": "go1.21.13", "1.18": "go1.22.12", "1.20": "go1.18.10", "1.26": 
 
 def cmd_tamper(path, out, hard=False, profile=None):
     """Simulate a protector: wipe what Go loaders/analyzers key on, keep the runtime tables.
-    profile: zero (default) | hard | random | magic | ptr | header | poison | decoy"""
+    profile: zero (default) | hard | random | magic | ptr | header | poison | decoy |
+             entryoff | garble"""
     profile = profile or ("hard" if hard else "zero")
     if profile not in PROFILES:
         raise SystemExit("unknown profile " + profile)
@@ -608,8 +647,15 @@ def cmd_tamper(path, out, hard=False, profile=None):
             img.data[o:o + len(BUILDID_MAGIC)] = rnd.randbytes(len(BUILDID_MAGIC))
         open(out, "wb").write(img.data)
         return
-    if profile == "magic":  # garble-style: custom magic, rest of the header untouched
+    if profile in ("magic", "garble"):  # garble-style: custom magic, rest of the header untouched
         img.write(m.pcheader, struct.pack("<I", rnd.getrandbits(32) | 0x80000000))
+    if profile in ("entryoff", "garble"):  # garble: _func.entryOff ^= nameOff * key
+        if m.fam == "1.16":
+            raise SystemExit("entryOff encryption needs Go 1.18+")
+        key = rnd.getrandbits(32)
+        for fn, plain, enc, name_off in _func_entries(img, m):
+            img.write(fn, struct.pack("<I", plain ^ (name_off * key & 0xFFFFFFFF)))
+    if profile in ("magic", "entryoff", "garble"):
         open(out, "wb").write(img.data)
         return
     if profile == "ptr":

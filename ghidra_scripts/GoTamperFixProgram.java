@@ -41,8 +41,8 @@ public class GoTamperFixProgram extends GhidraScript {
 		GoMarkup mk = new GoMarkup(r);
 		mk.bookmarkPatches(fix, before);
 		mk.labelRuntimeTables();
-		for (GoRecovery.Patch p : fix) {
-			println("repaired " + p.what() + " @ " + Long.toHexString(p.va()));
+		for (String l : r.describe(fix, "repaired")) {
+			println(l);
 		}
 		for (String l : r.applyRenames()) {
 			println(l);
