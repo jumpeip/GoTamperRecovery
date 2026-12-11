@@ -22,14 +22,23 @@ public class GoRecovery {
 	public static final byte[] BUILDINFO_MAGIC =
 		"ÿ Go buildinf:".getBytes(StandardCharsets.ISO_8859_1);
 
-	/** Runtime functions that first appear in a minor version and exist in every later binary. */
+	/**
+	 * Runtime functions that first appear in a minor version and exist in every later binary.
+	 * The exported names after the first three survive garble -tiny, which removes unexported
+	 * function names.
+	 */
 	static final Map<Integer, String[]> MARKERS = new TreeMap<>(Map.of(
 		21, new String[] { "runtime.wbMove", "runtime.wbZero", "runtime.doInit1" },
-		22, new String[] { "runtime.rand", "runtime.gdestroy", "runtime.randinit" },
-		23, new String[] { "runtime.itabInit", "runtime.popDefer", "runtime.getcallerfp" },
-		24, new String[] { "runtime.buildGCMask", "runtime.unlock2Wake", "runtime.mallocgcLarge" },
-		25, new String[] { "runtime.getCPUCount", "runtime.runCheckmark", "runtime.runFinalizers" },
-		26, new String[] { "runtime.scanSpan", "runtime.gcEndWork", "runtime.scanObject" },
+		22, new String[] { "runtime.rand", "runtime.gdestroy", "runtime.randinit",
+			"internal/chacha8rand.(*State).Init", "internal/chacha8rand.(*State).Refill" },
+		23, new String[] { "runtime.itabInit", "runtime.popDefer", "runtime.getcallerfp",
+			"internal/runtime/atomic.(*Uint64).Store", "internal/runtime/atomic.(*Int32).Store", "internal/runtime/exithook.Run" },
+		24, new String[] { "runtime.buildGCMask", "runtime.unlock2Wake", "runtime.mallocgcLarge",
+			"internal/runtime/maps.NewMap", "internal/runtime/maps.(*Iter).Init", "internal/runtime/maps.(*Iter).Next" },
+		25, new String[] { "runtime.getCPUCount", "runtime.runCheckmark", "runtime.runFinalizers",
+			"internal/runtime/maps.(*unhashableTypeError).Error", "internal/runtime/maps.unhashableTypeError.Error" },
+		26, new String[] { "runtime.scanSpan", "runtime.gcEndWork", "runtime.scanObject",
+			"internal/strconv.AppendInt", "internal/strconv.FormatInt", "internal/abi.BoundsDecode" },
 		27, new String[] { "runtime.mutexevent", "runtime.mallocPanic", "runtime.addModuleItabs" }));
 
 	private static final Pattern GOVER =

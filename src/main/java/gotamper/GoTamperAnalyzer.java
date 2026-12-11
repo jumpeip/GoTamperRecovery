@@ -60,17 +60,26 @@ public class GoTamperAnalyzer extends AbstractAnalyzer {
 		return looksLikeGo(program);
 	}
 
-	/** Cheap probe: every Go binary has runtime function names in its pclntab. */
+	/**
+	 * Cheap probes for a Go binary: a runtime function name in the pclntab, or the buildinfo
+	 * magic. garble -tiny removes runtime.goexit (unexported names) but keeps the buildinfo; a
+	 * protector that wipes the buildinfo usually leaves the names.
+	 */
+	private static final byte[][] PROBES = {
+		"runtime.goexit".getBytes(StandardCharsets.US_ASCII),
+		"\u00ff Go buildinf:".getBytes(StandardCharsets.ISO_8859_1) };
+
 	static boolean looksLikeGo(Program program) {
-		byte[] probe = "runtime.goexit".getBytes(StandardCharsets.US_ASCII);
 		for (MemoryBlock b : program.getMemory().getBlocks()) {
 			if (!b.isInitialized() || b.isExecute()) {
 				continue;
 			}
-			if (program.getMemory()
-					.findBytes(b.getStart(), b.getEnd(), probe, null, true,
-						TaskMonitor.DUMMY) != null) {
-				return true;
+			for (byte[] probe : PROBES) {
+				if (program.getMemory()
+						.findBytes(b.getStart(), b.getEnd(), probe, null, true,
+							TaskMonitor.DUMMY) != null) {
+					return true;
+				}
 			}
 		}
 		return false;

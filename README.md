@@ -161,7 +161,9 @@ Benchmark results (% of pclntab functions named; tampered copies made with `gota
 ### Real garble builds
 
 `test/garble` holds four small test programs (`httpfetch`, `cryptotool`, `workers`, `jsonstore`)
-and the scripts used to test against garble v0.18.0 with Go 1.27.4:
+and the scripts used to test against real garble builds. `build.sh` uses the `garble` and `go` on
+`PATH`; garble refuses to run unless it was built with the same Go version, so install one garble
+per Go version (`GOBIN=<dir> go install mvdan.cc/garble@<version>` with that Go toolchain):
 
 ```
 test/garble/build.sh <outdir>                 # 4 programs x 4 targets x 4 modes = 64 binaries
@@ -191,6 +193,37 @@ of many functions from the binary, so the last column counts only functions that
 Plain Ghidra 12.2 finds 49-97% of the functions but names none: it has no Go 1.27 support, and
 it rejects the random magic. The extension still can't give back the names garble removed, or
 the obfuscated names garble writes in their place.
+
+Older garble releases use the same three linker patches (random magic, unexported names removed,
+`entryOff ^ (nameOff * key)`) back to v0.13.0. The same 64-binary set was built with each of:
+
+| garble | Go | `check.py` | Version found |
+|---|---|---|---|
+| v0.13.0 | 1.22.12 | 64/64 | 64/64 |
+| v0.13.0 | 1.23.12 | 64/64 | 64/64 |
+| v0.14.2 | 1.24.13 | 64/64 | 64/64 |
+| v0.15.0 | 1.25.14 | 64/64 | 64/64 |
+| v0.17.0 | 1.26.11 | 64/64 | 64/64 |
+| v0.18.0 | 1.27.4 | 64/64 | 64/64 |
+
+Headless Ghidra 12.2, which does support Go 1.22-1.26, on two of each (% of pclntab functions
+named; for `-tiny` also % of the functions that still have a name):
+
+| garble / Go | httpfetch PE amd64, default: plain / extension | workers ELF amd64, `-tiny`: plain / extension / of named |
+|---|---|---|
+| v0.13.0 / 1.22 | 0 / 99.7 | 0 / 12.1 / 99.5 |
+| v0.13.0 / 1.23 | 0 / 98.8 | 0 / 12.5 / 97.8 |
+| v0.14.2 / 1.24 | 0 / 98.1 | 0 / 12.4 / 97.4 |
+| v0.15.0 / 1.25 | 0 / 98.1 | 0 / 12.7 / 97.6 |
+| v0.17.0 / 1.26 | 0 / 97.9 | 0 / 11.9 / 97.5 |
+
+Old garble's `-tiny` keeps only about one name in eight. It also removes `runtime.goexit` and
+the unexported runtime names the version check relied on. Before v1.1.2 the analyzer did not
+switch itself on for those builds, and Go 1.22-1.25 `-tiny` builds were read as Go 1.20. The
+analyzer now also looks for the buildinfo magic, and the version check also uses exported
+runtime names that `-tiny` keeps (checked against all 448 test binaries). Ghidra's own Golang
+Symbols analyzer still stops with "Name is null or empty" on `-tiny` builds (a method with no
+name); the extension names the functions before it runs.
 
 ## Limits
 

@@ -42,13 +42,19 @@ for _n, _r, _f in FAMILIES:  # 1.27 has 'end' at 34 like 1.20+
 
 # Runtime function names that first appear in a given minor version and are present in every
 # binary of that version or later (derived from a corpus of Go release binaries + hello world builds).
+# The exported names after them survive garble -tiny, which removes unexported function names.
 VERSION_MARKERS = {
     21: ["runtime.wbMove", "runtime.wbZero", "runtime.doInit1"],
-    22: ["runtime.rand", "runtime.gdestroy", "runtime.randinit"],
-    23: ["runtime.itabInit", "runtime.popDefer", "runtime.getcallerfp"],
-    24: ["runtime.buildGCMask", "runtime.unlock2Wake", "runtime.mallocgcLarge"],
-    25: ["runtime.getCPUCount", "runtime.runCheckmark", "runtime.runFinalizers"],
-    26: ["runtime.scanSpan", "runtime.gcEndWork", "runtime.scanObject"],
+    22: ["runtime.rand", "runtime.gdestroy", "runtime.randinit",
+        "internal/chacha8rand.(*State).Init", "internal/chacha8rand.(*State).Refill"],
+    23: ["runtime.itabInit", "runtime.popDefer", "runtime.getcallerfp",
+        "internal/runtime/atomic.(*Uint64).Store", "internal/runtime/atomic.(*Int32).Store", "internal/runtime/exithook.Run"],
+    24: ["runtime.buildGCMask", "runtime.unlock2Wake", "runtime.mallocgcLarge",
+        "internal/runtime/maps.NewMap", "internal/runtime/maps.(*Iter).Init", "internal/runtime/maps.(*Iter).Next"],
+    25: ["runtime.getCPUCount", "runtime.runCheckmark", "runtime.runFinalizers",
+        "internal/runtime/maps.(*unhashableTypeError).Error", "internal/runtime/maps.unhashableTypeError.Error"],
+    26: ["runtime.scanSpan", "runtime.gcEndWork", "runtime.scanObject",
+        "internal/strconv.AppendInt", "internal/strconv.FormatInt", "internal/abi.BoundsDecode"],
     27: ["runtime.mutexevent", "runtime.mallocPanic", "runtime.addModuleItabs"],
 }
 

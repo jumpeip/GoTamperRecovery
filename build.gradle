@@ -35,3 +35,4 @@ dependencies {
 
 buildExtension.exclude 'test/**'
 buildExtension.exclude '.gitignore'
+buildExtension.exclude '**/__pycache__/**'
