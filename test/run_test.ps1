@@ -1,10 +1,13 @@
 # Headless test of the Go Tamper Recovery extension. Installs dist\*.zip into a throwaway Ghidra
 # settings dir (APPDATA/LOCALAPPDATA redirected under test\work), so your Ghidra profile is untouched.
-# usage: powershell -File test\run_test.ps1 -Exe <file> -Tag <name> [-Fix] [-Off] [-Ghidra <dir>]
+# usage: powershell -File test\run_test.ps1 -Exe <file> -Tag <name> [-Fix] [-Off] [-NoNames] [-Fidb <file>]
+#        [-Ghidra <dir>]
 #   -Fix  also run GoTamperFixProgram.java after analysis (switch to golang + re-analyze)
 #   -Off  disable the analyzer (baseline: what plain Ghidra recovers)
+#   -NoNames  analyzer on, but it does not name functions from the pclntab
+#   -Fidb  make this .fidb the only active Function ID database for the run
 # Output: test\work\<Tag>.funcs.txt (+ .log)
-param([string]$Exe, [string]$Tag, [switch]$Fix, [switch]$Off,
+param([string]$Exe, [string]$Tag, [switch]$Fix, [switch]$Off, [switch]$NoNames, [string]$Fidb = '',
       [string]$Ghidra = $(if ($env:GHIDRA_INSTALL_DIR) { $env:GHIDRA_INSTALL_DIR } else { throw 'set GHIDRA_INSTALL_DIR or pass -Ghidra' }))
 $ErrorActionPreference = 'Continue'
 $Exe = (Resolve-Path $Exe).Path
@@ -29,8 +32,12 @@ $dump = Join-Path $work "$Tag.funcs.txt"; $log = Join-Path $work "$Tag.log"
 Remove-Item $dump -ErrorAction SilentlyContinue
 $pre = @()
 if ($Off) { $pre = @('-preScript', 'GoTamperTestOptions.java', 'enabled:false') }
+elseif ($NoNames) { $pre = @('-preScript', 'GoTamperTestOptions.java', 'names:false') }
+if ($Fidb) { $Fidb = (Resolve-Path $Fidb).Path; $pre += @('-preScript', 'GoTamperTestFid.java', "fidb:$Fidb") }
+else { $pre += @('-preScript', 'GoTamperTestFid.java', 'none:true') }
 $post = @()
 if ($Fix) { $post += @('-postScript', 'GoTamperFixProgram.java') }
 $post += @('-postScript', 'GoTamperTestDump.java', "out:$dump")
+if ($Fidb) { $post += @('-postScript', 'GoTamperTestFid.java', "fidb:$Fidb", 'remove:true') }
 & $H $proj $Tag -import $Exe -overwrite -deleteProject -scriptPath $S @pre @post *>&1 | Out-File -Encoding utf8 $log
 Select-String $log -Pattern 'Go Tamper Recovery|GoTamper|Golang|ERROR|Exception' | Select-Object -First 25 | ForEach-Object { $_.Line.Trim() }

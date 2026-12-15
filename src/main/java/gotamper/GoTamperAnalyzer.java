@@ -147,6 +147,9 @@ public class GoTamperAnalyzer extends AbstractAnalyzer {
 				report.add("metadata intact, nothing to repair");
 			}
 			mk.labelRuntimeTables();
+			if (r.scrambledNote() != null) {
+				report.add(r.scrambledNote());
+			}
 
 			GoMarkup.Stats stats = new GoMarkup.Stats();
 			if (names) {
@@ -161,7 +164,7 @@ public class GoTamperAnalyzer extends AbstractAnalyzer {
 				!info.getString(PROP, "").isEmpty()) {
 				return true; // re-run triggered by our own memory writes: keep the first report
 			}
-			if (!GoRttiMapper.isGolangProgram(program)) {
+			if (!GoRttiMapper.isGolangProgram(program) && !r.namesScrambled) {
 				report.add("program is not marked as Go (compiler spec 'golang'), so Ghidra's " +
 					"Golang analyzers will not run on it: run GoTamperFixProgram.java to " +
 					"switch it and re-analyze, or GoTamperExportRepaired.java to write a " +

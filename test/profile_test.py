@@ -27,9 +27,15 @@ def check(path, profile):
     errs = []
     if m.addr != m0.addr:
         errs.append("moduledata %#x != %#x" % (m.addr, m0.addr))
-    if list(g.functions(img, m)) != f0:
+    strip = profile == "strip"  # names replaced: same addresses, version unknowable
+    f = list(g.functions(img, m))
+    if [a for a, _ in f] != [a for a, _ in f0] if strip else f != f0:
         errs.append("function list differs")
-    if m.minor != m0.minor:
+    if strip and not m.scrambled:
+        errs.append("scrambled names not detected")
+    if not strip and m.scrambled:
+        errs.append("names wrongly flagged as scrambled")
+    if m.minor != m0.minor and not strip:
         errs.append("version %s (%s) != %s" % (m.version, m.version_src, m0.version))
     bad, key = g.entryoff_check(img, m)
     if profile in ("entryoff", "garble") and m.fam != "1.16":
@@ -46,7 +52,9 @@ def check(path, profile):
     exp = g.expected_header(img2, m2, m2.minor)
     if img2.read(m2.pcheader, len(exp)) != exp or m2.words[0] != m2.pcheader:
         errs.append("header/pointer not repaired")
-    if m2.bi:
+    if strip and m2.bi and g.read_buildinfo_version(img2, m2.bi):
+        errs.append("buildinfo written although the version is unknown")
+    if m2.bi and not strip:
         bv = g.read_buildinfo_version(img2, m2.bi)
         if bv is None or not g._fits(bv, m2) or g._uvarint(img2.read(m2.bi + 32, 10))[0] > 48:
             errs.append("buildinfo after repair: %s" % bv)

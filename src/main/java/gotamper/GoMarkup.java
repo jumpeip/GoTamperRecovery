@@ -86,7 +86,7 @@ public class GoMarkup {
 			}
 			stats.functions++;
 			entries.add(a);
-			if (!name || f.name() == null || f.name().isEmpty()) {
+			if (!name || r.namesScrambled || f.name() == null || f.name().isEmpty()) {
 				continue;
 			}
 			String n = SymbolUtilities.replaceInvalidChars(f.name(), true);

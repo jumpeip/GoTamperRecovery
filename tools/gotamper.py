@@ -505,6 +505,13 @@ def entryoff_check(img, m):
     return bad, key
 
 
+def names_scrambled(names):
+    """True when most function names do not look like Go names (pkg.Func): a go-strip style
+    tool replaced them. garble's names keep the dot, so they don't count."""
+    named = [n for n in names if n]
+    return len(named) >= 50 and 2 * sum("." in n for n in named) < len(named)
+
+
 def analyze(img):
     mods = find_modules(img)
     if not mods:
@@ -516,9 +523,12 @@ def analyze(img):
     m.bi_bogus = biv is not None and not _fits(biv, m)  # planted version the layout rules out
     ver = (None if m.bi_bogus else biv) or version_from_strings(img, m)
     src = "buildinfo/strings"
+    m.scrambled = names_scrambled(names)
     if ver is None:
         ver = "go1.%d" % version_from_markers(names, m)
         src = "function markers"
+        if m.scrambled:
+            src = "guess: names scrambled, oldest version of the layout"
     m.version, m.version_src = ver, src
     m.minor = int(ver.split(".")[1])
     m.bi = bi
@@ -545,6 +555,9 @@ def cmd_scan(path):
         if bad:
             print("  _func.entryOff ENCRYPTED in %d/%d functions (%s)" % (
                 len(bad), m.nfunc, "garble key %#010x" % key if key is not None else "no single key"))
+        if m.scrambled:
+            print("  function names SCRAMBLED (go-strip style): not usable; name the functions with"
+                  " Function ID instead")
         bv = read_buildinfo_version(img, m.bi) if m.bi else None
         print("  buildinfo @ %s: %s%s" % (hex(m.bi) if m.bi else None, bv or "MISSING/TAMPERED",
                                           "  (rejected: not a version this layout allows)" if m.bi_bogus else ""))
@@ -572,7 +585,12 @@ def repair(img):
         if m.words[0] != m.pcheader:
             img.write(m.addr, struct.pack("<Q" if sz == 8 else "<I", m.pcheader))
             log.append("moduledata.pcHeader @ %#x -> %#x" % (m.addr, m.pcheader))
-        if m.bi and m.bi_bogus:
+        if m.bi and m.scrambled and m.version_src.startswith("guess"):
+            # the version would only be a guess, and a valid buildinfo makes Ghidra's Golang
+            # analyzer apply the scrambled names over whatever Function ID found
+            log.append("buildinfo @ %#x left alone: function names are scrambled and the Go "
+                       "version is unknown" % m.bi)
+        elif m.bi and m.bi_bogus:
             bad = read_buildinfo_version(img, m.bi)
             if _rewrite_version(img, m):
                 log.append("buildinfo version %s contradicts the layout, replaced with %s" % (
@@ -625,16 +643,27 @@ def cmd_repair(path, out):
 
 
 PROFILES = ("zero", "hard", "random", "magic", "ptr", "header", "poison", "decoy", "entryoff",
-            "garble")
+            "garble", "strip")
 # decoy version per layout family: a plausible release from a *different* family
 DECOY = {"1.16": "go1.21.13", "1.18": "go1.22.12", "1.20": "go1.18.10", "1.26": "go1.22.12",
          "1.27": "go1.24.13"}
+NAME_CHARS = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def _scramble_strings(img, start, length, rnd):
+    """Replace every byte of each NUL-terminated string in [start, start+length) with a random
+    letter or digit, keeping the lengths, so every offset into the table stays valid."""
+    b = bytearray(img.read(start, length))
+    for i, c in enumerate(b):
+        if c:
+            b[i] = NAME_CHARS[rnd.randrange(len(NAME_CHARS))]
+    img.write(start, bytes(b))
 
 
 def cmd_tamper(path, out, hard=False, profile=None):
     """Simulate a protector: wipe what Go loaders/analyzers key on, keep the runtime tables.
     profile: zero (default) | hard | random | magic | ptr | header | poison | decoy |
-             entryoff | garble"""
+             entryoff | garble | strip"""
     profile = profile or ("hard" if hard else "zero")
     if profile not in PROFILES:
         raise SystemExit("unknown profile " + profile)
@@ -679,6 +708,22 @@ def cmd_tamper(path, out, hard=False, profile=None):
         first = cnt + (0 if m.fam == "1.16" else sz)  # skip textStart
         for i in range(5):
             img.write(m.pcheader + first + i * sz, struct.pack(W, rnd.randrange(0x40, 1 << 20) & ~7))
+        open(out, "wb").write(img.data)
+        return
+    if profile == "strip":  # go-strip style: tables intact, every name and version replaced
+        _scramble_strings(img, m.funcnametab[0], m.funcnametab[1], rnd)
+        _scramble_strings(img, m.filetab[0], m.filetab[1], rnd)
+        if m.bi and img.read(m.bi + 15, 1)[0] & 2:  # inline version and modinfo -> empty
+            n, o = _uvarint(img.read(m.bi + 32, 10))
+            n2, o2 = _uvarint(img.read(m.bi + 32 + o + n, 10))
+            img.write(m.bi + 32, bytes(o + n + o2 + n2))
+        o = img.data.find(BUILDID_MAGIC)
+        if o >= 0:
+            e = img.data.find(b'"', o + len(BUILDID_MAGIC))
+            for i in range(o + len(BUILDID_MAGIC), e if e > 0 else o):
+                img.data[i] = NAME_CHARS[rnd.randrange(len(NAME_CHARS))]
+        for mt in list(re.finditer(rb"go1\.\d{1,2}(?:\.\d{1,2})?", img.data)):
+            img.data[mt.start():mt.end()] = b"\0" * (mt.end() - mt.start())
         open(out, "wb").write(img.data)
         return
     hard = profile in ("hard", "decoy")

@@ -53,11 +53,29 @@ public class GoRecovery {
 	/** Start of the buildinfo record (start of .go.buildinfo, or of .data in PE), or -1. */
 	public long buildinfo = -1;
 	public String buildinfoVersion;
+	/**
+	 * Most function names don't look like Go names (pkg.Func): a go-strip style tool replaced
+	 * them with random strings. Such names are not applied, and the version is only a guess.
+	 */
+	public final boolean namesScrambled;
 
 	private GoRecovery(GoMem m, GoModule mod) throws MemoryAccessException {
 		this.m = m;
 		this.mod = mod;
 		this.funcs = mod.functions();
+		int named = 0, dotted = 0;
+		for (GoModule.Func f : funcs) {
+			if (f.name() != null && !f.name().isEmpty()) {
+				named++;
+				dotted += f.name().indexOf('.') >= 0 ? 1 : 0;
+			}
+		}
+		this.namesScrambled = named >= 50 && 2 * dotted < named; // garble names keep the dot
+	}
+
+	/** The version came from neither buildinfo, version strings, nor readable names. */
+	public boolean versionIsGuess() {
+		return namesScrambled && "runtime function markers".equals(versionSource);
 	}
 
 	/** Finds the first module and works out the version; null if this is not a Go program. */
@@ -302,7 +320,9 @@ public class GoRecovery {
 
 	/** Bytes that make buildinfo parse again, or null if there is nothing safe to write. */
 	private Patch buildinfoPatch() throws MemoryAccessException {
-		if (buildinfo < 0) {
+		if (buildinfo < 0 || versionIsGuess()) {
+			// a guessed version written to buildinfo would switch Ghidra's Golang analyzer on,
+			// and it applies the scrambled names over whatever Function ID found
 			return null;
 		}
 		byte[] h = m.bytes(buildinfo, 32);
@@ -546,7 +566,17 @@ public class GoRecovery {
 	public String summary() {
 		return String.format(
 			"Go %s (%s); moduledata @ %x (layout %s); pcHeader @ %x (%s); %d functions",
-			version, versionSource, mod.addr, mod.layout.label, mod.pcHeader, mod.pcHeaderSource,
-			mod.nfunc);
+			version, versionIsGuess() ? "guess: oldest version of the layout" : versionSource,
+			mod.addr, mod.layout.label, mod.pcHeader, mod.pcHeaderSource, mod.nfunc);
+	}
+
+	/** Report line when the names are scrambled, else null. */
+	public String scrambledNote() {
+		if (!namesScrambled) {
+			return null;
+		}
+		return "function names are scrambled (go-strip style), so they were not applied: name " +
+			"the functions with Function ID (a Go FID database) instead" +
+			(versionIsGuess() ? "; the Go version is unknown, so buildinfo was left alone" : "");
 	}
 }

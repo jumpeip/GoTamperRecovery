@@ -101,6 +101,7 @@ Tamper profiles (`--profile`, for building test sets):
 | `decoy` | `hard`, then plants a valid buildinfo naming a release from another layout family |
 | `entryoff` | encrypts every `_func.entryOff` as `entryOff ^ (nameOff * key)` (garble's scheme) |
 | `garble` | `magic` + `entryoff`: what garble v0.18 does to the pclntab, minus removing names |
+| `strip` | go-strip style: every function and file name replaced with random letters of the same length; buildinfo version and modinfo, build ID and `go1.x` strings wiped; header and pointers left intact |
 
 ## Build / install
 
@@ -147,7 +148,7 @@ Benchmark results (% of pclntab functions named; tampered copies made with `gota
 | Go 1.25 age (PE amd64, keeps COFF symbols) | 97.8 | 97.7 | 97.8 |
 
 * `python test/profile_test.py [bin ...]` runs every tamper profile through recovery and repair
-  (180/180 over the hello builds, 40/40 over four release binaries).
+  (198/198 over the hello builds; 40/40 over four release binaries before the `strip` profile existed).
 * `test/profile_bench.ps1` does the same in headless Ghidra. On Go 1.22 (PE amd64) and Go 1.27
   (ELF amd64) hello builds the extension named 99.0-99.9% of functions for every profile up to
   `decoy`. Plain Ghidra 12.2 named none; on the 1.22 build it aborted with a `StackOverflowError`
@@ -225,6 +226,40 @@ runtime names that `-tiny` keeps (checked against all 448 test binaries). Ghidra
 Symbols analyzer still stops with "Name is null or empty" on `-tiny` builds (a method with no
 name); the extension names the functions before it runs.
 
+### Scrambled names (go-strip style)
+
+go-strip (boy-hack/go-strip) replaces names in the pclntab rather than breaking its structure.
+Its source isn't public, so the `strip` profile reproduces what its README says it does. The
+test set is the four `test/garble` programs built normally (`-trimpath -ldflags="-s -w"`) with
+Go 1.22-1.27 for windows/amd64, windows/386 and linux/amd64, then run through `strip`.
+
+The scrambled names are useless, and applying them is harmful: before v1.1.3 the extension
+applied them and wrote a guessed version into the wiped buildinfo. That switched Ghidra's own
+Golang analyzer back on, which also applied them, over anything Function ID had named. Now, when
+most names lack the `pkg.Func` dot (garble's names keep it), the extension:
+
+* doesn't apply the names, and says why in its report;
+* leaves the buildinfo alone when the version can only be guessed;
+* still creates a function at every pclntab entry, so Function ID has all of them to match;
+* `GoTamperFixProgram.java` doesn't switch to golang or run the Golang analyzers (`force:true`
+  overrides).
+
+Headless Ghidra 12.2 with the go-fid Function ID databases (% of pclntab functions named
+correctly; `test/run_test.ps1 -Fidb <file>`):
+
+| Sample | Plain Ghidra | Plain + FID | Extension + FID |
+|---|---|---|---|
+| httpfetch Go 1.22 PE amd64 | 0 | 69.4 | 70.8 |
+| cryptotool Go 1.23 PE 386 | 0 | 59.0 | 83.6 |
+| jsonstore Go 1.24 ELF amd64 | 0 | 35.7 | 76.5 |
+| workers Go 1.25 PE amd64 | 0 | 74.6 | 76.2 |
+| httpfetch Go 1.26 ELF amd64 | 0 | 14.9 | 67.8 |
+| jsonstore Go 1.27 PE 386 | 0 | 58.5 | 84.5 |
+
+Nearly all of these are standard library functions; the programs' own `main.*` functions can't
+be named by any FID database. With v1.1.2 the last column was 0 for every sample. All 72 binaries
+are flagged as scrambled, and none of the 384 garble builds or the 72 untouched builds are.
+
 ## Limits
 
 * Only little-endian, 32/64-bit binaries. Tested on x86, x86-64 and arm64 (garble builds);
@@ -233,7 +268,11 @@ name); the extension names the functions before it runs.
   for them in the corpus).
 * Names come from the binary's funcnametab. A protector that renames symbols there (garble)
   still leaves you with its names. This extension undoes header/pointer tampering, not name
-  obfuscation.
+  obfuscation. When the names are random strings (go-strip) it leaves them out so Function ID
+  can name the standard library, but the program's own functions stay unnamed.
+* With scrambled names and no buildinfo the Go version is unknown. The report says so; set
+  "Go version override" if you know it.
+* The `strip` profile doesn't scramble type names; go-strip says it does.
 * The file export doesn't undo ELF section renames. The in-memory path renames the Ghidra
   blocks instead, and the Python `repair` command fixes the section names when the lengths match.
 * Only the first module is handled (no plugins / shared Go libraries).

@@ -1,6 +1,9 @@
 // Repairs tampered Go metadata in the current program, switches its compiler spec to "golang"
 // and runs Ghidra's Golang analyzers on it (types, closures, strings, calling conventions).
-// Headless args (key:value): version:go1.22.5  analyze:false
+// Headless args (key:value): version:go1.22.5  analyze:false  force:true
+// When the function names are scrambled (go-strip style) it repairs the metadata but leaves the
+// compiler spec and Golang analyzers alone, since they would apply the scrambled names over
+// Function ID's; force:true switches anyway.
 //@category Golang
 //@menupath Analysis.Go Tamper Recovery.Repair and switch to Go
 import java.util.*;
@@ -49,6 +52,14 @@ public class GoTamperFixProgram extends GhidraScript {
 		}
 		if (fix.isEmpty() && r.renames.isEmpty()) {
 			println("metadata already intact");
+		}
+		if (r.scrambledNote() != null) {
+			println(r.scrambledNote());
+			if (!"true".equals(args.get("force"))) {
+				println("not switching to golang or running the Golang analyzers " +
+					"(they would apply the scrambled names); pass force:true to do it anyway");
+				return;
+			}
 		}
 
 		if (!GoRttiMapper.isGolangProgram(currentProgram)) {
